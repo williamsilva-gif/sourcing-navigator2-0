@@ -38,3 +38,6 @@
 - [x] UX /implementacao 09/12/2026: AppShell (menu, header, mobile menu), TA Central Rate Audit with in-page client picker, action-oriented client dashboard ("Sem dados", coverage = verified/eligible), portal form defaults generic-obt + empty URL.
 - [ ] Real Infotravel POC — blocked: external browser worker, OBT URL/SSO, authorized credentials, MFA/CAPTCHA, on-portal field validation.
 - [ ] Public-vs-corporate distinction when contract has no rate code/plan.
+
+# Admin
+- [x] Persistência de Módulos/Funcionalidades: Workspace TA salvo por usuário, hidratação do contexto ativo/editado, bloqueio durante carga, rollback com aviso; 17 testes novos, verificado na prévia do draft (ligar Implementação → reload mantém).

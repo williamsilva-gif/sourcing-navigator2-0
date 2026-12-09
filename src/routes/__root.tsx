@@ -1,5 +1,5 @@
 import { Outlet, Link, createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { useAuth } from "@/hooks/useAuth";
@@ -121,6 +121,10 @@ function RootComponent() {
   const hydrateBaseline = useBaselineStore((s) => s.hydrateFromDb);
   const hydrateActions = useActionStore((s) => s.hydrateFromDb);
   const hydrateConfig = useAppConfigStore((s) => s.hydrateFromDb);
+  const resetConfigForUser = useAppConfigStore((s) => s.resetForUser);
+  const impersonatingClientId = useAppConfigStore((s) => s.impersonatingClientId);
+  const userId = user?.id ?? null;
+  const lastUserId = useRef<string | null | undefined>(undefined);
   const [queryClient] = useState(() => new QueryClient());
   useEffect(() => {
     if (ready && user) syncClients();
@@ -129,9 +133,17 @@ function RootComponent() {
     if (ready && user && selectedClientId) {
       hydrateBaseline(selectedClientId);
       hydrateActions(selectedClientId);
-      hydrateConfig(selectedClientId);
     }
-  }, [ready, user, selectedClientId, hydrateBaseline, hydrateActions, hydrateConfig]);
+  }, [ready, user, selectedClientId, hydrateBaseline, hydrateActions]);
+  // Configuração (módulos/funcionalidades) segue o contexto ATIVO: o cliente em que o TA entrou
+  // ou o Workspace TA pessoal — não só o cliente selecionado. Baseline/ações não mudam aqui.
+  const activeConfigId = impersonatingClientId ?? selectedClientId;
+  useEffect(() => {
+    if (!ready) return;
+    if (lastUserId.current !== undefined && lastUserId.current !== userId) resetConfigForUser();
+    lastUserId.current = userId;
+    if (userId && activeConfigId) void hydrateConfig(activeConfigId);
+  }, [ready, userId, activeConfigId, hydrateConfig, resetConfigForUser]);
 
 
   return (

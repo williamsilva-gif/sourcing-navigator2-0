@@ -6,7 +6,7 @@ import { useAuth, getPrimaryRole } from "@/hooks/useAuth";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { LegalFooter } from "@/components/privacy/LegalFooter";
-import { useEnabledModules, useActiveClientId, TA_WORKSPACE_ID, type ModuleKey } from "@/lib/appConfigStore";
+import { useAppConfigStore, useEnabledModules, useActiveClientId, TA_WORKSPACE_ID, type ModuleKey } from "@/lib/appConfigStore";
 
 const PATH_TO_MODULE: Record<string, ModuleKey> = {
   "/": "dashboard",
@@ -34,6 +34,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   // so TA staff can reach it; inside a real client the module switch still applies.
   const taClientPicker = isTa && pathname === "/implementacao" && activeId === TA_WORKSPACE_ID;
   const blocked = moduleKey && !enabled[moduleKey] && !taClientPicker;
+  // Enquanto a configuração salva do contexto ativo carrega, não afirmar "módulo desabilitado".
+  const { user } = useAuth();
+  const configPending = useAppConfigStore(
+    (s) => !!user && !!activeId && !s.hydrated[activeId] && !s.hydrateError[activeId],
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [pathname]);
 
@@ -60,7 +65,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Sheet>
         <Header />
         <main className="mx-auto max-w-[1600px] px-4 py-8 sm:px-6">
-          {blocked ? <ModuleDisabled module={moduleKey!} isTa={isTa} /> : children}
+          {blocked && configPending ? (
+            <p role="status" className="mt-20 text-center text-sm text-muted-foreground">
+              Carregando configuração…
+            </p>
+          ) : blocked ? (
+            <ModuleDisabled module={moduleKey!} isTa={isTa} />
+          ) : (
+            children
+          )}
         </main>
         <LegalFooter />
       </div>

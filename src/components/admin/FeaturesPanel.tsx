@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Switch } from "@/components/ui/switch";
-import { useClientsStore } from "@/lib/clientsStore";
-import { useAppConfigStore, TA_WORKSPACE_ID } from "@/lib/appConfigStore";
-import { useAuth, getPrimaryRole } from "@/hooks/useAuth";
+import { useAppConfigStore, TA_WORKSPACE_ID, savingKey } from "@/lib/appConfigStore";
+import { useEditContext } from "./useEditContext";
+import { EditContextStatus } from "./EditContextStatus";
 import { FEATURE_CATALOG, defaultFeatures } from "@/lib/featureCatalog";
 import type { ModuleKey } from "@/lib/appConfigStore";
 import { Shield } from "lucide-react";
@@ -19,22 +19,9 @@ const MODULE_LABELS: Record<ModuleKey, string> = {
  * sendo configurado, separado do cliente "ativo" na navegação.
  */
 export function FeaturesPanel() {
-  const { roles } = useAuth();
-  const primary = getPrimaryRole(roles);
-  const isTa = primary === "ta_master" || primary === "ta_staff";
-
-  const clients = useClientsStore((s) => s.clients);
-  const configByClient = useAppConfigStore((s) => s.configByClient);
+  const ctx = useEditContext();
+  const { isTa, clients, editId, setEditId, cfg } = ctx;
   const setFeature = useAppConfigStore((s) => s.setFeature);
-  const impersonating = useAppConfigStore((s) => s.impersonatingClientId);
-
-  // Default: cliente que o TA está visualizando, ou primeiro cliente disponível.
-  const initialEditId = impersonating && impersonating !== TA_WORKSPACE_ID
-    ? impersonating
-    : (isTa ? TA_WORKSPACE_ID : clients[0]?.id ?? "");
-  const [editId, setEditId] = useState<string>(initialEditId);
-
-  const cfg = configByClient[editId];
   const features = cfg?.features ?? defaultFeatures();
 
   const editName = useMemo(() => {
@@ -74,6 +61,13 @@ export function FeaturesPanel() {
         </div>
       )}
 
+      <EditContextStatus
+        loading={ctx.loading}
+        loadError={ctx.loadError}
+        retry={ctx.retry}
+        saveStatus={ctx.saveStatus}
+      />
+
       <div className="mt-6 space-y-6">
         {(Object.keys(FEATURE_CATALOG) as ModuleKey[]).map((mod) => (
           <div key={mod}>
@@ -96,8 +90,10 @@ export function FeaturesPanel() {
                       <p className="mt-0.5 font-mono text-[10px] text-muted-foreground/60">{f.key}</p>
                     </div>
                     <Switch
+                      aria-label={f.label}
                       checked={enabled}
-                      onCheckedChange={(v) => setFeature(editId, f.key, v)}
+                      disabled={!ctx.ready || !!ctx.saving[savingKey(editId, "f", f.key)]}
+                      onCheckedChange={(checked) => void setFeature(editId, f.key, checked)}
                     />
                   </li>
                 );

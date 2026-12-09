@@ -1,12 +1,12 @@
-import { useState } from "react";
-import { useClientsStore } from "@/lib/clientsStore";
 import {
   useAppConfigStore,
   TA_WORKSPACE_ID,
   type ModuleKey,
   type Environment,
 } from "@/lib/appConfigStore";
-import { useAuth, getPrimaryRole } from "@/hooks/useAuth";
+import { savingKey } from "@/lib/appConfigStore";
+import { useEditContext } from "./useEditContext";
+import { EditContextStatus } from "./EditContextStatus";
 import { Switch } from "@/components/ui/switch";
 import { Shield } from "lucide-react";
 
@@ -17,20 +17,10 @@ const MODULE_LABELS: Record<ModuleKey, string> = {
 };
 
 export function ModulesPanel() {
-  const { roles } = useAuth();
-  const primary = getPrimaryRole(roles);
-  const isTa = primary === "ta_master" || primary === "ta_staff";
-
-  const clients = useClientsStore((s) => s.clients);
-  const configByClient = useAppConfigStore((s) => s.configByClient);
-  const toggle = useAppConfigStore((s) => s.toggleModule);
+  const ctx = useEditContext();
+  const { isTa, clients, editId, setEditId, cfg } = ctx;
+  const setModule = useAppConfigStore((s) => s.setModule);
   const setEnvironment = useAppConfigStore((s) => s.setEnvironment);
-  const impersonating = useAppConfigStore((s) => s.impersonatingClientId);
-
-  const initial = impersonating ?? (isTa ? TA_WORKSPACE_ID : clients[0]?.id ?? "");
-  const [editId, setEditId] = useState<string>(initial);
-
-  const cfg = configByClient[editId];
   const enabled = cfg?.enabledModules ?? ({} as Record<ModuleKey, boolean>);
   const env = cfg?.environment ?? "TMC";
   const isTaWorkspace = editId === TA_WORKSPACE_ID;
@@ -64,6 +54,7 @@ export function ModulesPanel() {
               <span className="font-semibold uppercase tracking-wider text-muted-foreground">Ambiente</span>
               <select
                 value={env}
+                disabled={!ctx.ready}
                 onChange={(e) => setEnvironment(editId, e.target.value as Environment)}
                 className="h-9 rounded-md border border-input bg-background px-2 text-sm"
               >
@@ -83,6 +74,13 @@ export function ModulesPanel() {
         </div>
       )}
 
+      <EditContextStatus
+        loading={ctx.loading}
+        loadError={ctx.loadError}
+        retry={ctx.retry}
+        saveStatus={ctx.saveStatus}
+      />
+
       <ul className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2">
         {(Object.keys(MODULE_LABELS) as ModuleKey[]).map((k) => (
           <li key={k} className="flex items-center justify-between rounded-md border border-border bg-background px-4 py-3">
@@ -90,7 +88,12 @@ export function ModulesPanel() {
               <p className="text-sm font-medium text-foreground">{MODULE_LABELS[k]}</p>
               <p className="text-[11px] text-muted-foreground">/{k === "dashboard" ? "" : k}</p>
             </div>
-            <Switch checked={!!enabled[k]} onCheckedChange={() => toggle(editId, k)} />
+            <Switch
+              aria-label={MODULE_LABELS[k]}
+              checked={!!enabled[k]}
+              disabled={!ctx.ready || !!ctx.saving[savingKey(editId, "m", k)]}
+              onCheckedChange={(checked) => void setModule(editId, k, checked)}
+            />
           </li>
         ))}
       </ul>
