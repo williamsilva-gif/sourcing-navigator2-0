@@ -2,7 +2,7 @@
 // Lifecycle: browserbase.launch() -> Stagehand.create({ browser }) -> adapter -> close all in finally.
 import { browserbase, Stagehand } from "@browserbasehq/stagehand";
 import * as infotravel from "../adapters/infotravel.js";
-import { buildAllowlist } from "../domains.js";
+import { assertHomologatedPortal, buildAllowlist } from "../domains.js";
 import { log } from "../redact.js";
 
 // POC: the app only registers "mock" and "generic-obt"; a Infotravel connection is
@@ -25,6 +25,9 @@ export async function execute({ connection, check }) {
     err.code = "UNKNOWN_ERROR";
     throw Object.assign(err, { evidence: [] });
   }
+  // Before any session/browser exists: this engine only runs the Infotravel flow,
+  // so every other portal is refused regardless of what the claim carried.
+  assertHomologatedPortal(connection.baseUrl);
   // BROWSERBASE_API_KEY resolves the project automatically (projectId is no
   // longer required by the Browserbase onboarding).
   const apiKey = process.env.BROWSERBASE_API_KEY;

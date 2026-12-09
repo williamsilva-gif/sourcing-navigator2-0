@@ -36,3 +36,28 @@ function safeHost(url) {
     return "invalid-url";
   }
 }
+
+// Hosts where the Infotravel pilot flow was actually exercised. Exact match only.
+// Must mirror INFOTRAVEL_HOMOLOGATED_HOSTS in src/lib/rateLoading/connectionTest.ts
+// (tests/homologated.test.js checks the two lists stay equal).
+export const HOMOLOGATED_PORTAL_HOSTS = ["integrador.infotravel.com.br"];
+
+/**
+ * Worker-side copy of the server gate: even an old or hand-made claim cannot
+ * open a browser session against a portal that was not homologated.
+ */
+export function assertHomologatedPortal(baseUrl) {
+  let u = null;
+  try {
+    u = new URL(String(baseUrl ?? ""));
+  } catch {
+    u = null;
+  }
+  const ok = u && u.protocol === "https:" && !u.username && !u.password &&
+    HOMOLOGATED_PORTAL_HOSTS.includes(u.hostname.toLowerCase());
+  if (!ok) {
+    const err = new Error("portal not homologated for automated audit");
+    err.code = "UNKNOWN_ERROR";
+    throw Object.assign(err, { evidence: [] });
+  }
+}

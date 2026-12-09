@@ -22,3 +22,5 @@
 - TA Workspace module/feature choices are personal: `taWorkspaceConfig.functions.ts` resolves the caller's real TA tenant from their own roles and writes only their own `user_*_overrides` rows (no client-supplied user/tenant ids); `appConfigStore` hydrates every context from the database, refuses toggles until hydrated, and reports "saved" only after the backend answers, so a reload never silently loses a selection.
 
 - Rate Audit "Verificar conexão" is a synchronous configuration check in `src/lib/rateLoading/connectionTest.ts`: it never writes PENDING, creates a job or sets `verified`, and `authActuallyTested` stays false until a real login executor exists; portal URLs are returned sanitized and auth-bearing URLs are rejected, so the UI cannot claim a queue or a login that did not happen.
+
+- Rate Loading portal eligibility has one pure source (`campaignBlockReason` / `INFOTRAVEL_HOMOLOGATED_HOSTS` in `connectionTest.ts`) reused by campaign creation, rerun and the worker claim (`claimGuard.ts`, evaluated before decrypt), with an exact-host mirror in the worker; this keeps credentials from ever reaching a non-homologated portal through any path.
