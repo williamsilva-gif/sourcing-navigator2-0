@@ -1,3 +1,6 @@
+# Rate Audit
+- [x] Honest "Verificar conexão": synchronous diagnosis (no fake queue/PENDING), sanitized URLs, temp-link rejection, edit keeps credential, tenant-scoped connection writes, Booking.com blocked for campaigns. Real login test still needs a login-only adapter + dedicated job type (docs/rate-loading/connection-test.md).
+
 # Raio & Proximidade
 - [x] Isolated TA-master fixed-pair DRIVE/WALK diagnostic: authenticated two-call action, sanitized per-mode responses and Maps links implemented; 265 tests, scoped lint and automatic build passed, authenticated desktop/mobile control visibility verified. Live Google remains unverified: user must click once on an authorized preview; no diagnostic calls or job writes performed.
 - [x] Updated 631-office primary source: mapped temporary full XLSX/CSV import (optional hotels), replace not merge historical sources; 251 tests/scoped lint/build passed, authenticated synthetic 631 + real 393 UI/export/reload verified. Actual updated office file awaits user upload; no writes, Google or publication.

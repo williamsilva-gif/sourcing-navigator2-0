@@ -14,7 +14,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import {
   useEligibleHotels,
@@ -49,7 +55,11 @@ export function NewCampaignDialog({ tenantId }: { tenantId: string }) {
     requireTaxesIncluded: false,
     matchCancellation: true,
   });
-  const [preview, setPreview] = useState<{ checks: number; available: number; sufficient: boolean } | null>(null);
+  const [preview, setPreview] = useState<{
+    checks: number;
+    available: number;
+    sufficient: boolean;
+  } | null>(null);
 
   const payload = {
     tenantId,
@@ -116,7 +126,10 @@ export function NewCampaignDialog({ tenantId }: { tenantId: string }) {
                 </SelectTrigger>
                 <SelectContent>
                   {connections
-                    .filter((c) => c.hasCredential && c.status !== "disabled")
+                    .filter(
+                      (c) =>
+                        c.hasCredential && c.status !== "disabled" && c.support.campaignAllowed,
+                    )
                     .map((c) => (
                       <SelectItem key={c.id} value={c.id}>
                         {c.displayName}
@@ -199,13 +212,18 @@ export function NewCampaignDialog({ tenantId }: { tenantId: string }) {
                 <>
                   <Separator className="my-2" />
                   <p className="px-1 text-xs text-muted-foreground">
-                    {blocked.length} hotéis sem acordo final completo — complete os dados na aba Acordos.
+                    {blocked.length} hotéis sem acordo final completo — complete os dados na aba
+                    Acordos.
                   </p>
                 </>
               )}
             </ScrollArea>
             <div className="mt-2 flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => setSelected(eligible.map((h) => h.awardedProgramId))}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setSelected(eligible.map((h) => h.awardedProgramId))}
+              >
                 Selecionar todos
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
@@ -216,7 +234,9 @@ export function NewCampaignDialog({ tenantId }: { tenantId: string }) {
         </div>
 
         {preview && (
-          <p className={`text-sm ${preview.sufficient ? "text-muted-foreground" : "text-destructive"}`}>
+          <p
+            className={`text-sm ${preview.sufficient ? "text-muted-foreground" : "text-destructive"}`}
+          >
             {preview.checks} verificações serão executadas.{" "}
             {preview.sufficient
               ? "Franquia suficiente."

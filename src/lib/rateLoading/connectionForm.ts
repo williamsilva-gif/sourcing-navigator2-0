@@ -1,4 +1,5 @@
 // Defaults and validation for the "Nova conexão" form. Pure; holds no credentials.
+import { sensitiveUrlError } from "./connectionTest";
 
 export interface ConnectionForm {
   displayName: string;
@@ -32,6 +33,8 @@ export function validateConnectionForm(form: ConnectionForm): string | null {
   } catch {
     return "Endereço inválido. Use o endereço completo, começando por https://";
   }
+  const sensitive = sensitiveUrlError(raw);
+  if (sensitive) return sensitive;
   if (form.portalAdapterKey === "mock") {
     if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")
       return "O portal de testes só aceita endereço local (127.0.0.1 ou localhost).";

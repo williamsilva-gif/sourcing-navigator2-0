@@ -4,6 +4,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getAdapter } from "@/lib/rateLoading/adapters";
 import { isUrlAllowed } from "@/lib/rateLoading/allowlist";
+import {
+  classifyConnection,
+  inspectPortalUrl,
+  runConnectionTest,
+  sensitiveUrlError,
+  type ConnectionSupport,
+} from "@/lib/rateLoading/connectionTest";
 import { nightsBetween } from "@/lib/rateLoading/normalize";
 import { snapshotHash } from "@/lib/rateLoading/snapshot";
 import type { ExpectedRateSnapshot } from "@/lib/rateLoading/types";
@@ -19,6 +26,17 @@ type Db = any;
 async function assertTenantVisible(supabase: Db, userId: string, tenantId: string) {
   const { data } = await supabase.rpc("can_see_tenant", { _user_id: userId, _tenant_id: tenantId });
   if (data !== true) throw new Error("Acesso negado para este cliente.");
+}
+
+/** A connection id is only honoured when it belongs to the tenant the caller named. */
+async function assertConnectionInTenant(supabase: Db, connectionId: string, tenantId: string) {
+  const { data } = await supabase
+    .from("rate_loading_portal_connections")
+    .select("id")
+    .eq("id", connectionId)
+    .eq("client_tenant_id", tenantId)
+    .maybeSingle();
+  if (!data) throw new Error("Conexão não encontrada para este cliente.");
 }
 
 async function assertTaMaster(supabase: Db, userId: string) {
@@ -60,7 +78,11 @@ export interface PortalConnectionDTO {
   displayName: string;
   portalName: string;
   portalAdapterKey: string;
+  /** Sanitized for display: never carries query, fragment or login tokens. */
   baseUrl: string;
+  /** The saved address is a temporary login link and must be replaced. */
+  urlNeedsReplacement: boolean;
+  support: ConnectionSupport;
   authType: string;
   mfaMode: string;
   status: string;
@@ -87,26 +109,31 @@ export const listPortalConnectionsFn = createServerFn({ method: "GET" })
       .eq("client_tenant_id", data.tenantId)
       .order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
-    return (rows ?? []).map((r) => ({
-      id: r.id,
-      displayName: r.display_name,
-      portalName: r.portal_name,
-      portalAdapterKey: r.portal_adapter_key,
-      baseUrl: r.base_url,
-      authType: r.auth_type,
-      mfaMode: r.mfa_mode,
-      status: r.status,
-      adapterVersion: r.adapter_version,
-      usernameMasked: r.username_hint,
-      hasCredential: !!r.credential_secret_ref,
-      lastTestAt: r.last_connection_test_at,
-      lastTestStatus: r.last_connection_test_status,
-      lastErrorCode: r.last_error_code,
-      consecutiveFailures: r.consecutive_failures,
-      readOnlyConfirmed: r.read_only_confirmed,
-      authorizedByClient: r.authorized_by_client,
-      maxConcurrentSessions: r.max_concurrent_sessions,
-    }));
+    return (rows ?? []).map((r) => {
+      const url = inspectPortalUrl(r.base_url);
+      return {
+        id: r.id,
+        displayName: r.display_name,
+        portalName: r.portal_name,
+        portalAdapterKey: r.portal_adapter_key,
+        baseUrl: url.display,
+        urlNeedsReplacement: url.temporaryLink || !url.valid,
+        support: classifyConnection({ adapterKey: r.portal_adapter_key, baseUrl: r.base_url }),
+        authType: r.auth_type,
+        mfaMode: r.mfa_mode,
+        status: r.status,
+        adapterVersion: r.adapter_version,
+        usernameMasked: r.username_hint,
+        hasCredential: !!r.credential_secret_ref,
+        lastTestAt: r.last_connection_test_at,
+        lastTestStatus: r.last_connection_test_status,
+        lastErrorCode: r.last_error_code,
+        consecutiveFailures: r.consecutive_failures,
+        readOnlyConfirmed: r.read_only_confirmed,
+        authorizedByClient: r.authorized_by_client,
+        maxConcurrentSessions: r.max_concurrent_sessions,
+      };
+    });
   });
 
 export const savePortalConnectionFn = createServerFn({ method: "POST" })
@@ -130,11 +157,16 @@ export const savePortalConnectionFn = createServerFn({ method: "POST" })
 
     const adapter = getAdapter(data.portalAdapterKey);
     if (!adapter) throw new Error("Adaptador de portal não aprovado.");
+    const sensitive = sensitiveUrlError(data.baseUrl);
+    if (sensitive) throw new Error(sensitive);
+    try {
+      new URL(data.baseUrl);
+    } catch {
+      throw new Error("Endereço inválido. Use o endereço completo, começando por https://");
+    }
 
     const allowed =
-      adapter.allowedDomains.length > 0
-        ? adapter.allowedDomains
-        : [new URL(data.baseUrl).hostname];
+      adapter.allowedDomains.length > 0 ? adapter.allowedDomains : [new URL(data.baseUrl).hostname];
     const decision = isUrlAllowed(data.baseUrl, allowed);
     if (!decision.allowed) {
       throw new Error(`Endereço do portal não permitido (${decision.reason}).`);
@@ -153,11 +185,15 @@ export const savePortalConnectionFn = createServerFn({ method: "POST" })
     };
 
     if (data.id) {
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from("rate_loading_portal_connections")
         .update(payload)
-        .eq("id", data.id);
+        .eq("id", data.id)
+        .eq("client_tenant_id", data.tenantId)
+        .select("id");
       if (error) throw new Error(error.message);
+      if (!updated || updated.length === 0)
+        throw new Error("Conexão não encontrada para este cliente.");
       await audit(supabase, {
         tenant_id: data.tenantId,
         target_user_id: userId,
@@ -206,11 +242,16 @@ export const setPortalCredentialFn = createServerFn({ method: "POST" })
     if (!data.username.trim() || !data.password) {
       throw new Error("Usuário e senha são obrigatórios.");
     }
+    await assertConnectionInTenant(supabase, data.connectionId, data.tenantId);
 
-    const { encryptCredential, maskUsername } = await import("@/lib/rateLoading/credentialCrypto.server");
+    const { encryptCredential, maskUsername } =
+      await import("@/lib/rateLoading/credentialCrypto.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const ciphertext = encryptCredential({ username: data.username.trim(), password: data.password });
+    const ciphertext = encryptCredential({
+      username: data.username.trim(),
+      password: data.password,
+    });
 
     const { data: existing } = await supabaseAdmin
       .from("rate_loading_portal_credentials")
@@ -275,7 +316,8 @@ export const disablePortalConnectionFn = createServerFn({ method: "POST" })
     const { error } = await supabase
       .from("rate_loading_portal_connections")
       .update({ status: "disabled", disabled_at: new Date().toISOString() })
-      .eq("id", data.connectionId);
+      .eq("id", data.connectionId)
+      .eq("client_tenant_id", data.tenantId);
     if (error) throw new Error(error.message);
     await audit(supabase, {
       tenant_id: data.tenantId,
@@ -287,30 +329,20 @@ export const disablePortalConnectionFn = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Queue a login-only connection test for the worker to execute. */
+/**
+ * Configuration check for a connection. There is no login executor for
+ * connection tests, so this answers synchronously and never reports a queue.
+ */
 export const requestConnectionTestFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { connectionId: string; tenantId: string }) => d)
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    await assertTenantVisible(supabase, userId, data.tenantId);
-    const { data: conn, error } = await supabase
-      .from("rate_loading_portal_connections")
-      .select("credential_secret_ref, status")
-      .eq("id", data.connectionId)
-      .single();
-    if (error) throw new Error(error.message);
-    if (!conn.credential_secret_ref) throw new Error("Configure a credencial antes de testar a conexão.");
-
-    const { error: updErr } = await supabase
-      .from("rate_loading_portal_connections")
-      .update({
-        last_connection_test_status: "PENDING",
-        last_connection_test_at: new Date().toISOString(),
-      })
-      .eq("id", data.connectionId);
-    if (updErr) throw new Error(updErr.message);
-    return { status: "PENDING" as const };
+    return runConnectionTest(context.supabase, {
+      connectionId: data.connectionId,
+      tenantId: data.tenantId,
+      userId: context.userId,
+      executorConfigured: !!process.env["RATE_LOADING_WORKER_TOKEN"],
+    });
   });
 
 // ------------------------------------------------------------ eligibility
@@ -340,7 +372,9 @@ export const listEligibleHotelsFn = createServerFn({ method: "GET" })
     ]);
     if (awardedRes.error) throw new Error(awardedRes.error.message);
     const terms = termsRes.data ?? [];
-    const byAwarded = new Map(terms.filter((t) => t.awarded_program_id).map((t) => [t.awarded_program_id!, t]));
+    const byAwarded = new Map(
+      terms.filter((t) => t.awarded_program_id).map((t) => [t.awarded_program_id!, t]),
+    );
 
     return (awardedRes.data ?? []).map((a) => {
       const t = byAwarded.get(a.id);
@@ -448,7 +482,10 @@ export const updateFinalTermsFn = createServerFn({ method: "POST" })
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(data.patch)) if (allowed.includes(k)) patch[k] = v;
     if (Object.keys(patch).length === 0) return { ok: true };
-    const { error } = await supabase.from("final_agreed_terms").update(patch as never).eq("id", data.id);
+    const { error } = await supabase
+      .from("final_agreed_terms")
+      .update(patch as never)
+      .eq("id", data.id);
     if (error) throw new Error(error.message);
     return { ok: true };
   });
@@ -522,7 +559,8 @@ export const getEntitlementFn = createServerFn({ method: "GET" })
       reserved,
       consumed,
       used,
-      available: mode === "unlimited" ? Number.MAX_SAFE_INTEGER : Math.max((limit ?? 0) + bonus - used, 0),
+      available:
+        mode === "unlimited" ? Number.MAX_SAFE_INTEGER : Math.max((limit ?? 0) + bonus - used, 0),
       effectiveFrom: ent?.effective_from ?? null,
       effectiveUntil: ent?.effective_until ?? null,
       nextReset,
@@ -645,16 +683,27 @@ export const createCampaignFn = createServerFn({ method: "POST" })
       supabase.from("final_agreed_terms").select("*").eq("client_tenant_id", data.tenantId),
       supabase
         .from("rate_loading_portal_connections")
-        .select("id, status, credential_secret_ref, portal_adapter_key")
+        .select("id, status, credential_secret_ref, portal_adapter_key, base_url")
         .eq("id", data.portalConnectionId)
+        .eq("client_tenant_id", data.tenantId)
         .single(),
     ]);
     if (awardedRes.error) throw new Error(awardedRes.error.message);
     if (connRes.error) throw new Error(connRes.error.message);
-    if (!connRes.data.credential_secret_ref) throw new Error("A conexão de portal não possui credencial.");
+    if (!connRes.data.credential_secret_ref)
+      throw new Error("A conexão de portal não possui credencial.");
+    const connSupport = classifyConnection({
+      adapterKey: connRes.data.portal_adapter_key,
+      baseUrl: connRes.data.base_url,
+    });
+    if (!connSupport.campaignAllowed) {
+      throw new Error(`Esta conexão não pode ser usada em campanhas. ${connSupport.detail}`);
+    }
 
     const termsByAwarded = new Map(
-      (termsRes.data ?? []).filter((t) => t.awarded_program_id).map((t) => [t.awarded_program_id!, t]),
+      (termsRes.data ?? [])
+        .filter((t) => t.awarded_program_id)
+        .map((t) => [t.awarded_program_id!, t]),
     );
 
     const totalChecks = data.awardedProgramIds.length * data.stays.length * data.occupancies.length;
@@ -840,12 +889,20 @@ export const listCampaignsFn = createServerFn({ method: "GET" })
           .from("rate_loading_checks")
           .select("campaign_id, status, latest_result_code, last_checked_at")
           .in("campaign_id", ids)
-      : { data: [] as { campaign_id: string; status: string; latest_result_code: string | null; last_checked_at: string | null }[] };
+      : {
+          data: [] as {
+            campaign_id: string;
+            status: string;
+            latest_result_code: string | null;
+            last_checked_at: string | null;
+          }[],
+        };
 
     return (campaigns ?? []).map((c) => {
       const own = (checks ?? []).filter((k) => k.campaign_id === c.id);
       const done = own.filter((k) => k.status === "completed").length;
-      const count = (codes: string[]) => own.filter((k) => k.latest_result_code && codes.includes(k.latest_result_code)).length;
+      const count = (codes: string[]) =>
+        own.filter((k) => k.latest_result_code && codes.includes(k.latest_result_code)).length;
       return {
         id: c.id,
         name: c.name,
@@ -874,7 +931,8 @@ export const listCampaignsFn = createServerFn({ method: "GET" })
         review: count(["MANUAL_REVIEW", "NEEDS_HUMAN_ACTION"]),
         technicalErrors: count(["LOGIN_FAILED", "PORTAL_ERROR", "AUTOMATION_ERROR"]),
         lastRun: own.reduce<string | null>(
-          (acc, k) => (k.last_checked_at && (!acc || k.last_checked_at > acc) ? k.last_checked_at : acc),
+          (acc, k) =>
+            k.last_checked_at && (!acc || k.last_checked_at > acc) ? k.last_checked_at : acc,
           null,
         ),
       };
@@ -917,13 +975,18 @@ export const getCampaignDetailFn = createServerFn({ method: "GET" })
 
 export const rerunChecksFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { tenantId: string; campaignId: string; checkIds?: string[]; failuresOnly?: boolean }) => d)
+  .inputValidator(
+    (d: { tenantId: string; campaignId: string; checkIds?: string[]; failuresOnly?: boolean }) => d,
+  )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertTenantVisible(supabase, userId, data.tenantId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    let q = supabase.from("rate_loading_checks").select("id, latest_result_code").eq("campaign_id", data.campaignId);
+    let q = supabase
+      .from("rate_loading_checks")
+      .select("id, latest_result_code")
+      .eq("campaign_id", data.campaignId);
     if (data.checkIds?.length) q = q.in("id", data.checkIds);
     const { data: checks, error } = await q;
     if (error) throw new Error(error.message);
@@ -975,9 +1038,13 @@ export const rerunChecksFn = createServerFn({ method: "POST" })
     const { data: existingJobs } = await supabaseAdmin
       .from("rate_loading_jobs")
       .select("check_id")
-      .in("check_id", target.map((c) => c.id));
+      .in(
+        "check_id",
+        target.map((c) => c.id),
+      );
     const runIndex = new Map<string, number>();
-    for (const j of existingJobs ?? []) runIndex.set(j.check_id, (runIndex.get(j.check_id) ?? 0) + 1);
+    for (const j of existingJobs ?? [])
+      runIndex.set(j.check_id, (runIndex.get(j.check_id) ?? 0) + 1);
 
     const { data: campaign } = await supabase
       .from("rate_loading_campaigns")
@@ -999,8 +1066,14 @@ export const rerunChecksFn = createServerFn({ method: "POST" })
     await supabase
       .from("rate_loading_checks")
       .update({ status: "pending" })
-      .in("id", target.map((c) => c.id));
-    await supabase.from("rate_loading_campaigns").update({ status: "queued" }).eq("id", data.campaignId);
+      .in(
+        "id",
+        target.map((c) => c.id),
+      );
+    await supabase
+      .from("rate_loading_campaigns")
+      .update({ status: "queued" })
+      .eq("id", data.campaignId);
 
     await audit(supabase, {
       tenant_id: data.tenantId,
@@ -1063,7 +1136,8 @@ export const getRateLoadingOverviewFn = createServerFn({ method: "GET" })
       portalErrors: count(["LOGIN_FAILED", "PORTAL_ERROR", "AUTOMATION_ERROR"]),
       compliance,
       lastExecution: checks.reduce<string | null>(
-        (acc, c) => (c.last_checked_at && (!acc || c.last_checked_at > acc) ? c.last_checked_at : acc),
+        (acc, c) =>
+          c.last_checked_at && (!acc || c.last_checked_at > acc) ? c.last_checked_at : acc,
         null,
       ),
       connections: (connRes.data ?? []).length,
@@ -1087,7 +1161,10 @@ export const getDirectoryRateLoadingStatusFn = createServerFn({ method: "GET" })
     const out: Record<string, { resultCode: string | null; lastCheckedAt: string | null }> = {};
     for (const r of rows ?? []) {
       if (!r.awarded_program_id || out[r.awarded_program_id]) continue;
-      out[r.awarded_program_id] = { resultCode: r.latest_result_code, lastCheckedAt: r.last_checked_at };
+      out[r.awarded_program_id] = {
+        resultCode: r.latest_result_code,
+        lastCheckedAt: r.last_checked_at,
+      };
     }
     return out;
   });
