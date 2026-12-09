@@ -1014,6 +1014,31 @@ export const rerunChecksFn = createServerFn({ method: "POST" })
     );
     if (target.length === 0) return { queued: 0 };
 
+    // Same fail-closed gate as campaign creation, before any quota is reserved:
+    // the connection may have been edited since the campaign was created.
+    const { data: rerunCampaign } = await supabase
+      .from("rate_loading_campaigns")
+      .select("portal_connection_id")
+      .eq("id", data.campaignId)
+      .eq("client_tenant_id", data.tenantId)
+      .maybeSingle();
+    if (!rerunCampaign?.portal_connection_id) {
+      throw new Error("Campanha sem conexão de portal para este cliente; nada foi reexecutado.");
+    }
+    const { data: rerunConn } = await supabase
+      .from("rate_loading_portal_connections")
+      .select("portal_adapter_key, base_url, status")
+      .eq("id", rerunCampaign.portal_connection_id)
+      .eq("client_tenant_id", data.tenantId)
+      .maybeSingle();
+    if (!rerunConn) throw new Error("Conexão de portal não encontrada para este cliente.");
+    if (rerunConn.status === "disabled") throw new Error("A conexão de portal está desativada.");
+    const rerunBlocked = campaignBlockReason({
+      adapterKey: rerunConn.portal_adapter_key,
+      baseUrl: rerunConn.base_url,
+    });
+    if (rerunBlocked) throw new Error(rerunBlocked);
+
     // Rerun requested by the user = new billable usage.
     const { data: ent } = await supabaseAdmin
       .from("feature_entitlements")
