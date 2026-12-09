@@ -8,6 +8,7 @@
 // Strictly READ-ONLY: log in, search, read, screenshot. Never book or change data.
 import { z } from "zod";
 import { isHostAllowed, domainError } from "../domains.js";
+import { mapOffer } from "./offerMapping.js";
 
 export const key = "infotravel";
 export const version = "0.1.0-poc";
@@ -23,9 +24,21 @@ const OfferSchema = z.object({
   hotelName: z.string().nullable().describe("hotel name exactly as shown"),
   available: z.boolean().describe("true if at least one bookable rate is shown for the hotel"),
   currency: z.string().nullable().describe("ISO currency code, e.g. BRL, USD"),
-  rate: z.number().nullable().describe("lowest negotiated/corporate rate amount shown for the hotel"),
-  rateBasis: z.enum(["per_night", "total_stay"]).nullable().describe("whether the amount is per night or for the whole stay"),
-  rateName: z.string().nullable().describe("rate plan / tariff name"),
+  rate: z
+    .number()
+    .nullable()
+    .describe(
+      "amount of the rate reported in rateName/rateCode, exactly as shown. Do not pick the cheapest public rate as if it were the corporate one; null if no amount is shown",
+    ),
+  rateBasis: z
+    .enum(["per_night", "total_stay"])
+    .nullable()
+    .describe("per_night or total_stay ONLY when the page states it; null when the page does not say"),
+  rateName: z.string().nullable().describe("rate plan / tariff name exactly as shown; null if not shown"),
+  rateCode: z
+    .string()
+    .nullable()
+    .describe("corporate / negotiated rate code exactly as shown; null if the portal does not display one. Never guess"),
   roomType: z.string().nullable(),
   breakfastIncluded: z.boolean().nullable(),
   cancellationPolicy: z.string().nullable().describe("cancellation policy text when visible"),
@@ -152,7 +165,8 @@ export async function run({ stagehand, page, connection, check, allowlist, evide
     const { data } = await stagehand.extract(
       `${GUARDRAIL} From the search results, find the hotel "${check.hotelName}"` +
         (check.city ? ` in ${check.city}` : "") +
-        ` for ${check.checkIn} to ${check.checkOut}. Report its corporate/negotiated rate and conditions. ` +
+        ` for ${check.checkIn} to ${check.checkOut}. Report the rate that the page itself labels as corporate/negotiated, with its conditions. ` +
+        `Leave any field the page does not show as null; never guess or infer. ` +
         `If the hotel is not in the list, hotelFound=false.`,
       OfferSchema,
       { page },
@@ -160,28 +174,7 @@ export async function run({ stagehand, page, connection, check, allowlist, evide
     await guard(page, allowlist);
     await shoot(page, evidence, data.available ? "result_screenshot" : "error_screenshot");
 
-    // Map to the PortalRateOffer contract already accepted by /result.
-    const amenities = [];
-    if (data.breakfastIncluded === true) amenities.push("breakfast");
-    const offer = {
-      found: Boolean(data.hotelFound && data.available && data.rate != null),
-      hotel_found: Boolean(data.hotelFound),
-      hotel_name: data.hotelName,
-      currency: data.currency,
-      rate_amount: data.rate,
-      rate_basis: data.rateBasis ?? "per_night",
-      number_of_nights: check.nights,
-      room_type: data.roomType,
-      rate_plan: data.rateName,
-      rate_code: null,
-      lra: null,
-      taxes_included: null,
-      refundable: data.refundable,
-      cancellation_text: data.cancellationPolicy,
-      amenities,
-      raw_text: null,
-      page_url: await page.url(),
-    };
+    const offer = mapOffer(data, check, await page.url());
     return { offer, pageUrl: offer.page_url, structured: data };
   } catch (err) {
     try {

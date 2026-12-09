@@ -48,9 +48,16 @@ export function compareRateLoading(
 ): RateLoadingComparisonResult {
   const mismatches: Mismatch[] = [];
   const warnings: string[] = [];
+  // Fail-safe: anything the portal did not let us confirm lands here. A check
+  // with a gap can never PASS; a proven mismatch still wins over a gap.
+  const inconclusive: string[] = [];
 
   const expectedCurrency = normalizeCurrency(expected.currency);
-  const expectedPerNight = toPerNight(expected.rate_amount, expected.rate_basis, expected.number_of_nights);
+  const expectedPerNight = toPerNight(
+    expected.rate_amount,
+    expected.rate_basis,
+    expected.number_of_nights,
+  );
 
   const base = {
     expected,
@@ -105,7 +112,10 @@ export function compareRateLoading(
 
   const foundCurrency = normalizeCurrency(found.currency);
   const foundNights = found.number_of_nights ?? expected.number_of_nights;
-  const foundPerNight = toPerNight(found.rate_amount, found.rate_basis ?? "per_night", foundNights);
+  // Never assume a per-night basis the portal did not state.
+  const foundPerNight = found.rate_basis
+    ? toPerNight(found.rate_amount, found.rate_basis, foundNights)
+    : null;
 
   base.normalized_values.found_currency = foundCurrency;
   base.normalized_values.found_per_night = foundPerNight;
@@ -120,7 +130,9 @@ export function compareRateLoading(
       message: `Moeda divergente: esperado ${expectedCurrency}, encontrado ${foundCurrency}.`,
     });
   } else if (!foundCurrency) {
-    warnings.push("Moeda não identificada na oferta do portal.");
+    inconclusive.push("Moeda não identificada na oferta do portal — revisão manual necessária.");
+  } else if (!expectedCurrency) {
+    inconclusive.push("Moeda contratada não identificada — revisão manual necessária.");
   }
 
   // --- rate value -------------------------------------------------------
@@ -135,7 +147,9 @@ export function compareRateLoading(
     );
     exact = absDiff < 0.005;
     rateWithinTolerance =
-      exact || absDiff <= (options.tolerance.amount ?? 0) || pctDiff <= (options.tolerance.percent ?? 0);
+      exact ||
+      absDiff <= (options.tolerance.amount ?? 0) ||
+      pctDiff <= (options.tolerance.percent ?? 0);
     if (!rateWithinTolerance) {
       mismatches.push({
         field: "rate",
@@ -146,7 +160,9 @@ export function compareRateLoading(
       });
     }
   } else {
-    warnings.push("Não foi possível normalizar a base tarifária para comparação.");
+    inconclusive.push(
+      "Base tarifária (por diária ou total da estadia) não identificada ou não normalizável — revisão manual necessária.",
+    );
   }
 
   // --- room type / rate plan -------------------------------------------
@@ -172,11 +188,24 @@ export function compareRateLoading(
       });
     }
   }
-  if (expected.corporate_rate_code && found.rate_code) {
-    if (expected.corporate_rate_code.trim().toUpperCase() !== found.rate_code.trim().toUpperCase()) {
-      warnings.push(
-        `Código corporativo divergente: esperado ${expected.corporate_rate_code}, encontrado ${found.rate_code}.`,
+  // --- corporate rate code --------------------------------------------
+  // Without the contracted code on the offer we cannot tell a corporate rate
+  // from a public one with the same price.
+  const expectedCode = expected.corporate_rate_code?.trim().toUpperCase();
+  if (expectedCode) {
+    const foundCode = found.rate_code?.trim().toUpperCase();
+    if (!foundCode) {
+      inconclusive.push(
+        "Código corporativo contratado não identificado na oferta do portal — revisão manual necessária.",
       );
+    } else if (foundCode !== expectedCode) {
+      mismatches.push({
+        field: "rate_code",
+        code: "RATE_PLAN_MISMATCH",
+        expected: expected.corporate_rate_code,
+        found: found.rate_code,
+        message: `Código corporativo divergente: esperado ${expected.corporate_rate_code}, encontrado ${found.rate_code}.`,
+      });
     }
   }
 
@@ -207,10 +236,8 @@ export function compareRateLoading(
   // --- LRA --------------------------------------------------------------
   if (options.requireLra && expected.lra !== null && expected.lra !== undefined) {
     if (found.lra === null || found.lra === undefined) {
-      warnings.push("Portal não informou LRA de forma conclusiva — revisão manual necessária.");
-      return manualReview(base, mismatches, warnings);
-    }
-    if (found.lra !== expected.lra) {
+      inconclusive.push("Portal não informou LRA de forma conclusiva — revisão manual necessária.");
+    } else if (found.lra !== expected.lra) {
       mismatches.push({
         field: "lra",
         code: "LRA_MISMATCH",
@@ -222,9 +249,13 @@ export function compareRateLoading(
   }
 
   // --- taxes ------------------------------------------------------------
-  if (options.requireTaxesIncluded && expected.taxes_included !== null && expected.taxes_included !== undefined) {
+  if (
+    options.requireTaxesIncluded &&
+    expected.taxes_included !== null &&
+    expected.taxes_included !== undefined
+  ) {
     if (found.taxes_included === null || found.taxes_included === undefined) {
-      warnings.push("Portal não informou tratamento de impostos.");
+      inconclusive.push("Portal não informou tratamento de impostos — revisão manual necessária.");
     } else if (found.taxes_included !== expected.taxes_included) {
       mismatches.push({
         field: "taxes",
@@ -241,10 +272,8 @@ export function compareRateLoading(
     const parsed = normalizeCancellation(found.cancellation_text);
     const threshold = options.cancellationConfidenceThreshold ?? 0.6;
     if (parsed.confidence < threshold) {
-      warnings.push("Política de cancelamento não pôde ser interpretada com segurança.");
-      return manualReview(base, mismatches, warnings);
-    }
-    if (
+      inconclusive.push("Política de cancelamento não pôde ser interpretada com segurança.");
+    } else if (
       expected.refundable !== null &&
       expected.refundable !== undefined &&
       parsed.refundable !== null &&
@@ -274,6 +303,10 @@ export function compareRateLoading(
   }
 
   // --- verdict ----------------------------------------------------------
+  warnings.push(...inconclusive);
+  if (mismatches.length === 0 && inconclusive.length > 0) {
+    return manualReview(base, mismatches, warnings);
+  }
   if (mismatches.length === 0) {
     return {
       ...base,
@@ -286,7 +319,8 @@ export function compareRateLoading(
   }
 
   const headline =
-    MISMATCH_PRIORITY.find((code) => mismatches.some((m) => m.code === code)) ?? "LOADED_WITH_MISMATCH";
+    MISMATCH_PRIORITY.find((code) => mismatches.some((m) => m.code === code)) ??
+    "LOADED_WITH_MISMATCH";
 
   return {
     ...base,

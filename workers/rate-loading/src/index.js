@@ -57,15 +57,18 @@ export async function runJob(engine, payload) {
 
   try {
     const r = await engine.execute({ connection, check });
-    const errorCode = !r.offer.hotel_found ? "HOTEL_NOT_FOUND" : !r.offer.found ? "RATE_NOT_FOUND" : null;
+    const offer = r.offer ?? null;
+    const errorCode = !offer?.hotel_found ? "HOTEL_NOT_FOUND" : !offer.found ? "RATE_NOT_FOUND" : null;
     log.info("job done", { jobId: job.id, engine: engine.name, execution: r.execution, errorCode });
     return await api("result", {
       jobId: job.id,
       workerId: WORKER_ID,
       correlationId: job.idempotencyKey,
       loginStatus: "success",
-      searchStatus: r.offer.found ? "success" : "not_found",
-      offer: r.offer.found ? r.offer : null,
+      searchStatus: offer?.found ? "success" : "not_found",
+      // Always forward what was observed. Dropping the offer when no rate was
+      // found made the backend read "hotel present, no rate" as HOTEL_NOT_FOUND.
+      offer,
       errorCode,
       pageUrl: r.pageUrl,
       durationMs: Date.now() - started,
