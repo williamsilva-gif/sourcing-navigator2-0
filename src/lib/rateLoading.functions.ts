@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getAdapter } from "@/lib/rateLoading/adapters";
 import { isUrlAllowed } from "@/lib/rateLoading/allowlist";
 import {
+  campaignBlockReason,
   classifyConnection,
   inspectPortalUrl,
   runConnectionTest,
@@ -692,13 +693,11 @@ export const createCampaignFn = createServerFn({ method: "POST" })
     if (connRes.error) throw new Error(connRes.error.message);
     if (!connRes.data.credential_secret_ref)
       throw new Error("A conexão de portal não possui credencial.");
-    const connSupport = classifyConnection({
+    const blocked = campaignBlockReason({
       adapterKey: connRes.data.portal_adapter_key,
       baseUrl: connRes.data.base_url,
     });
-    if (!connSupport.campaignAllowed) {
-      throw new Error(`Esta conexão não pode ser usada em campanhas. ${connSupport.detail}`);
-    }
+    if (blocked) throw new Error(blocked);
 
     const termsByAwarded = new Map(
       (termsRes.data ?? [])

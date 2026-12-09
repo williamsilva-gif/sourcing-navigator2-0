@@ -19,7 +19,8 @@
 ## Limites reais
 - `generic-obt` no worker (`workers/rate-loading/src/browser/browserbase.js`) é o adaptador piloto da **Infotravel**. Não é um OBT universal.
 - O worker só consome `rate_loading_jobs` ligados a verificações de campanha. Não existe job, claim ou retorno para teste de login.
-- Campanhas são recusadas para conexões Booking.com (servidor e seletor da campanha).
+- Campanhas são fail-closed: só o simulador e hosts do catálogo `INFOTRAVEL_HOMOLOGATED_HOSTS` passam (servidor e seletor da campanha). Booking.com e qualquer portal não homologado são recusados.
+- O catálogo usa correspondência exata e hoje contém apenas `integrador.infotravel.com.br`, o único host onde o fluxo piloto foi executado. Nenhum outro domínio Infotravel ou white-label foi verificado; incluir um host exige uma execução supervisionada nele.
 
 ## Endereços
 - Novos endereços com parâmetros de autenticação (`op_token`, `token`, `code`, `session`, …) ou `usuario:senha@` são recusados no formulário e no servidor.

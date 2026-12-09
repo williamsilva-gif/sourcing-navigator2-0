@@ -101,11 +101,20 @@ export interface ConnectionSupport {
 
 const BOOKING_HOST = /(^|\.)booking\.com$/;
 
+/**
+ * Catalog of hosts where the Infotravel pilot flow was actually exercised.
+ * Exact match only: a hostname that merely contains "infotravel", or another
+ * subdomain, is NOT homologated. No other Infotravel/white-label domain has been
+ * verified yet; add a host here only after a supervised run against it.
+ */
+export const INFOTRAVEL_HOMOLOGATED_HOSTS: readonly string[] = ["integrador.infotravel.com.br"];
+
 export function portalFamily(adapterKey: string, host: string | null): PortalFamily {
   if (getAdapter(adapterKey)?.testOnly) return "mock";
   if (!host) return "unknown";
   if (BOOKING_HOST.test(host)) return "booking";
-  if (host.includes("infotravel")) return "infotravel";
+  if (adapterKey === "generic-obt" && INFOTRAVEL_HOMOLOGATED_HOSTS.includes(host))
+    return "infotravel";
   return "unknown";
 }
 
@@ -150,8 +159,25 @@ export function classifyConnection(input: {
     detail:
       "O adaptador “OBT genérico” hoje só implementa o fluxo piloto da Infotravel. Não há comprovação de que funcione neste portal.",
     loginTestAvailable: false,
-    campaignAllowed: true,
+    campaignAllowed: false,
   };
+}
+
+/** Why the audit robot must not be pointed at this connection, or null when allowed. Fail-closed. */
+export function campaignBlockReason(input: { adapterKey: string; baseUrl: string }): string | null {
+  const support = classifyConnection(input);
+  return support.campaignAllowed
+    ? null
+    : `Esta conexão não pode ser usada em campanhas. ${support.detail}`;
+}
+
+/** Connections offered in "Nova campanha". */
+export function isCampaignSelectable(c: {
+  hasCredential: boolean;
+  status: string;
+  support: Pick<ConnectionSupport, "campaignAllowed">;
+}): boolean {
+  return c.hasCredential && c.status !== "disabled" && c.support.campaignAllowed === true;
 }
 
 // ------------------------------------------------------------- diagnosis
@@ -273,6 +299,7 @@ export function diagnoseConnectionTest(input: DiagnoseInput): ConnectionTestResu
       [
         "Confirme com a Travel Academy se este portal usa a plataforma Infotravel.",
         "Caso contrário, é preciso um adaptador próprio para este portal.",
+        "Campanhas de auditoria ficam bloqueadas para esta conexão até o domínio ser homologado.",
       ],
       false,
     );

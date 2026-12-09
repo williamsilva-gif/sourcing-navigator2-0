@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  campaignBlockReason,
   classifyConnection,
+  isCampaignSelectable,
   describeConnectionState,
   diagnoseConnectionTest,
   humanizeTestStatus,
@@ -79,7 +81,7 @@ const infotravelRow = (): Row => ({
   id: "c-info",
   client_tenant_id: TENANT,
   portal_adapter_key: "generic-obt",
-  base_url: "https://cliente.infotravel.com.br",
+  base_url: "https://integrador.infotravel.com.br",
   status: "configured",
   credential_secret_ref: "ref-2",
 });
@@ -143,7 +145,7 @@ describe("connection support classification", () => {
   it("generic-obt is only the Infotravel pilot; other portals are unproven", () => {
     const info = classifyConnection({
       adapterKey: "generic-obt",
-      baseUrl: "https://cliente.infotravel.com.br",
+      baseUrl: "https://integrador.infotravel.com.br",
     });
     expect(info.level).toBe("POC_CAMPAIGN_ONLY");
     expect(info.loginTestAvailable).toBe(false);
@@ -175,7 +177,7 @@ describe("diagnoseConnectionTest", () => {
     (configured) => {
       const r = diagnoseConnectionTest({
         ...base,
-        baseUrl: "https://cliente.infotravel.com.br",
+        baseUrl: "https://integrador.infotravel.com.br",
         executorConfigured: configured,
       });
       expect(r.code).toBe("AUTOMATION_NOT_CONFIGURED");
@@ -296,7 +298,7 @@ describe("status shown on the connection card", () => {
       urlNeedsReplacement: false,
       support: classifyConnection({
         adapterKey: "generic-obt",
-        baseUrl: "https://cliente.infotravel.com.br",
+        baseUrl: "https://integrador.infotravel.com.br",
       }),
     });
     expect(v.login.ok).toBe(false);
@@ -309,5 +311,63 @@ describe("status shown on the connection card", () => {
       expect(humanizeTestStatus(code)).toMatch(/não indica senha incorreta/);
     }
     expect(isCredentialFailure("AUTH_INVALID_CREDENTIALS")).toBe(true);
+  });
+});
+
+describe("campaign gate is fail-closed", () => {
+  const gate = (adapterKey: string, baseUrl: string) =>
+    campaignBlockReason({ adapterKey, baseUrl });
+  const selectable = (adapterKey: string, baseUrl: string) =>
+    isCampaignSelectable({
+      hasCredential: true,
+      status: "configured",
+      support: classifyConnection({ adapterKey, baseUrl }),
+    });
+
+  it("a non-homologated portal is refused by the backend gate and hidden from Nova campanha", () => {
+    expect(gate("generic-obt", "https://obt.exemplo.com")).toMatch(
+      /não pode ser usada em campanhas/,
+    );
+    expect(selectable("generic-obt", "https://obt.exemplo.com")).toBe(false);
+    expect(gate("generic-obt", "https://account.booking.com")).toMatch(/Booking\.com/);
+    expect(selectable("generic-obt", "https://account.booking.com")).toBe(false);
+  });
+
+  it.each([
+    "https://infotravel.evil.example",
+    "https://evil-infotravel.com.br",
+    "https://integrador.infotravel.com.br.evil.example",
+    "https://outro.infotravel.com.br",
+    "https://infotravel.com.br",
+    "https://evil.example/integrador.infotravel.com.br",
+  ])("%s does not pass as homologated Infotravel", (url) => {
+    const s = classifyConnection({ adapterKey: "generic-obt", baseUrl: url });
+    expect(s.family).toBe("unknown");
+    expect(s.campaignAllowed).toBe(false);
+    expect(gate("generic-obt", url)).not.toBeNull();
+  });
+
+  it("an unknown adapter key or an invalid address is refused", () => {
+    expect(gate("generic_hotel_portal", "https://integrador.infotravel.com.br")).not.toBeNull();
+    expect(gate("generic-obt", "not a url")).not.toBeNull();
+  });
+
+  it("mock and the homologated Infotravel pilot keep working", () => {
+    expect(gate("mock", "http://127.0.0.1:4599")).toBeNull();
+    expect(selectable("mock", "http://127.0.0.1:4599")).toBe(true);
+    expect(gate("generic-obt", "https://integrador.infotravel.com.br/login")).toBeNull();
+    expect(gate("generic-obt", "https://INTEGRADOR.infotravel.com.br")).toBeNull();
+    expect(selectable("generic-obt", "https://integrador.infotravel.com.br")).toBe(true);
+  });
+
+  it("a selectable portal still needs a credential and must not be disabled", () => {
+    const support = classifyConnection({
+      adapterKey: "generic-obt",
+      baseUrl: "https://integrador.infotravel.com.br",
+    });
+    expect(isCampaignSelectable({ hasCredential: false, status: "configured", support })).toBe(
+      false,
+    );
+    expect(isCampaignSelectable({ hasCredential: true, status: "disabled", support })).toBe(false);
   });
 });

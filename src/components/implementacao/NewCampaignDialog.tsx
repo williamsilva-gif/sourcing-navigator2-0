@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { isCampaignSelectable } from "@/lib/rateLoading/connectionTest";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -125,16 +126,11 @@ export function NewCampaignDialog({ tenantId }: { tenantId: string }) {
                   <SelectValue placeholder="Selecione" />
                 </SelectTrigger>
                 <SelectContent>
-                  {connections
-                    .filter(
-                      (c) =>
-                        c.hasCredential && c.status !== "disabled" && c.support.campaignAllowed,
-                    )
-                    .map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.displayName}
-                      </SelectItem>
-                    ))}
+                  {connections.filter(isCampaignSelectable).map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.displayName}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
