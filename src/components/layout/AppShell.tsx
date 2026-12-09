@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, Link } from "@tanstack/react-router";
-import { Lock } from "lucide-react";
+import { Lock, Menu } from "lucide-react";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { useAuth, getPrimaryRole } from "@/hooks/useAuth";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { LegalFooter } from "@/components/privacy/LegalFooter";
-import { useEnabledModules, type ModuleKey } from "@/lib/appConfigStore";
+import { useEnabledModules, useActiveClientId, TA_WORKSPACE_ID, type ModuleKey } from "@/lib/appConfigStore";
 
 const PATH_TO_MODULE: Record<string, ModuleKey> = {
   "/": "dashboard",
@@ -24,15 +26,41 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const enabled = useEnabledModules();
   const moduleKey = PATH_TO_MODULE[pathname];
-  const blocked = moduleKey && !enabled[moduleKey];
+  const activeId = useActiveClientId();
+  const { roles } = useAuth();
+  const role = getPrimaryRole(roles);
+  const isTa = role === "ta_master" || role === "ta_staff";
+  // In the TA workspace, /implementacao is only a client picker (no client data is read),
+  // so TA staff can reach it; inside a real client the module switch still applies.
+  const taClientPicker = isTa && pathname === "/implementacao" && activeId === TA_WORKSPACE_ID;
+  const blocked = moduleKey && !enabled[moduleKey] && !taClientPicker;
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [pathname]);
 
   return (
     <div className="min-h-screen bg-background">
       <Sidebar />
       <div className="lg:pl-[260px]">
+        <div className="flex h-12 items-center gap-3 border-b border-border bg-card px-4 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Abrir menu"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-input text-foreground hover:bg-secondary"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <span className="text-sm font-semibold text-foreground">SourcingHub</span>
+        </div>
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <SheetContent side="left" className="w-[280px] p-0">
+            <SheetTitle className="sr-only">Menu de módulos</SheetTitle>
+            <Sidebar mobile />
+          </SheetContent>
+        </Sheet>
         <Header />
-        <main className="mx-auto max-w-[1600px] px-6 py-8">
-          {blocked ? <ModuleDisabled module={moduleKey!} /> : children}
+        <main className="mx-auto max-w-[1600px] px-4 py-8 sm:px-6">
+          {blocked ? <ModuleDisabled module={moduleKey!} isTa={isTa} /> : children}
         </main>
         <LegalFooter />
       </div>
@@ -40,7 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function ModuleDisabled({ module }: { module: ModuleKey }) {
+function ModuleDisabled({ module, isTa }: { module: ModuleKey; isTa: boolean }) {
   return (
     <div className="mx-auto mt-20 max-w-md rounded-lg border border-border bg-card p-8 text-center shadow-[var(--shadow-card)]">
       <Lock className="mx-auto h-8 w-8 text-muted-foreground" />
@@ -48,6 +76,19 @@ function ModuleDisabled({ module }: { module: ModuleKey }) {
       <p className="mt-2 text-sm text-muted-foreground">
         O módulo <span className="font-semibold text-foreground">{module}</span> não está habilitado para o cliente atual.
       </p>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {isTa
+          ? "Para liberar, habilite o módulo deste cliente em Admin → Módulos. A liberação vale apenas para este cliente."
+          : "Peça ao administrador da sua conta ou à Travel Academy para habilitar este módulo."}
+      </p>
+      {isTa && (
+        <Link
+          to="/admin"
+          className="mr-2 mt-4 inline-flex h-9 items-center rounded-md border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-secondary"
+        >
+          Abrir Admin
+        </Link>
+      )}
       <Link
         to="/"
         className="mt-4 inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"

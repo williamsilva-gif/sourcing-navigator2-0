@@ -35,7 +35,7 @@ const modules: { to: string; label: string; icon: typeof LayoutDashboard; key: M
   { to: "/admin", label: "Admin", icon: Settings, key: "admin" },
 ];
 
-export function Sidebar() {
+export function Sidebar({ mobile = false }: { mobile?: boolean } = {}) {
   const { pathname } = useLocation();
   const localModules = useEnabledModules();
   const role = useAppConfigStore((s) => s.user.role);
@@ -63,7 +63,7 @@ export function Sidebar() {
   });
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-[260px] flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+    <aside className={mobile ? "flex h-full w-full flex-col bg-sidebar" : "fixed inset-y-0 left-0 z-30 hidden w-[260px] flex-col border-r border-sidebar-border bg-sidebar lg:flex"}>
       <div className="flex h-[70px] items-center gap-2.5 border-b border-sidebar-border px-6">
         <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <Hotel className="h-5 w-5" />

@@ -15,7 +15,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { PORTAL_ADAPTERS } from "@/lib/rateLoading/adapters";
+import { PORTAL_ADAPTERS, getAdapter } from "@/lib/rateLoading/adapters";
+import {
+  DEFAULT_CONNECTION_FORM,
+  MOCK_ADAPTER_HINT,
+  validateConnectionForm,
+  type ConnectionForm,
+} from "@/lib/rateLoading/connectionForm";
 import { usePortalConnections, useRateLoadingMutations } from "@/lib/rateLoadingHooks";
 
 export function PortalConnectionsPanel({ tenantId }: { tenantId: string }) {
@@ -23,21 +29,21 @@ export function PortalConnectionsPanel({ tenantId }: { tenantId: string }) {
   const m = useRateLoadingMutations(tenantId);
 
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
-    displayName: "",
-    portalName: "",
-    portalAdapterKey: "mock",
-    baseUrl: "http://127.0.0.1:4599",
-    authType: "password",
-    mfaMode: "none",
-  });
+  const [form, setForm] = useState<ConnectionForm>(DEFAULT_CONNECTION_FORM);
+  const formError = validateConnectionForm(form);
+  const isMock = getAdapter(form.portalAdapterKey)?.testOnly === true;
 
   const [credFor, setCredFor] = useState<string | null>(null);
   const [cred, setCred] = useState({ username: "", password: "", readOnly: false, authorized: false });
 
   const submitConnection = async () => {
+    if (formError) {
+      toast.error(formError);
+      return;
+    }
     try {
-      await m.saveConnection.mutateAsync({ tenantId, ...form });
+      await m.saveConnection.mutateAsync({ tenantId, ...form, baseUrl: form.baseUrl.trim() });
+      setForm(DEFAULT_CONNECTION_FORM);
       toast.success("Conexão de portal salva. Configure a credencial para ativá-la.");
       setOpen(false);
     } catch (e) {
@@ -73,13 +79,20 @@ export function PortalConnectionsPanel({ tenantId }: { tenantId: string }) {
             A verificação é somente leitura: o robô consulta a tarifa e registra evidência. Nenhuma reserva é feita.
           </CardDescription>
         </div>
-        <Button onClick={() => setOpen(true)}>Nova conexão</Button>
+        <Button
+          onClick={() => {
+            setForm(DEFAULT_CONNECTION_FORM);
+            setOpen(true);
+          }}
+        >
+          Nova conexão
+        </Button>
       </CardHeader>
       <CardContent className="space-y-3">
         {isLoading && <p className="text-sm text-muted-foreground">Carregando…</p>}
         {!isLoading && connections.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            Nenhuma conexão configurada. Use o portal de testes antes de conectar um portal real.
+            Nenhuma conexão configurada. Cadastre o portal/OBT do cliente em “Nova conexão” e depois defina a credencial autorizada.
           </p>
         )}
         {connections.map((c) => (
@@ -160,10 +173,26 @@ export function PortalConnectionsPanel({ tenantId }: { tenantId: string }) {
                   ))}
                 </SelectContent>
               </Select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {isMock
+                  ? MOCK_ADAPTER_HINT
+                  : "Use para o portal/OBT real do cliente. O portal de testes serve apenas para ensaiar o fluxo."}
+              </p>
             </div>
             <div>
-              <Label>Endereço base</Label>
-              <Input value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
+              <Label htmlFor="rl-base-url">Endereço do portal (obrigatório)</Label>
+              <Input
+                id="rl-base-url"
+                type="url"
+                required
+                autoComplete="off"
+                placeholder={isMock ? "http://127.0.0.1:4599" : "https://portal-do-cliente.com.br"}
+                value={form.baseUrl}
+                onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+              />
+              {form.baseUrl.trim() !== "" && formError && (
+                <p className="mt-1 text-xs text-destructive">{formError}</p>
+              )}
             </div>
             <div>
               <Label>Autenticação com verificação em duas etapas</Label>
@@ -182,7 +211,7 @@ export function PortalConnectionsPanel({ tenantId }: { tenantId: string }) {
             <Button variant="ghost" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
-            <Button onClick={submitConnection} disabled={m.saveConnection.isPending}>
+            <Button onClick={submitConnection} disabled={m.saveConnection.isPending || !!formError}>
               Salvar
             </Button>
           </DialogFooter>
